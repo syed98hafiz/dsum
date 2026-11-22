@@ -1000,6 +1000,7 @@
     }
     function toast(msg) {
       let el = document.createElement("div");
+      el.className = "no-print";
       el.textContent = msg;
       el.style.cssText = "position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#14425f;color:#fff;padding:10px 18px;border-radius:8px;font-size:14px;z-index:999;box-shadow:0 3px 10px rgba(0,0,0,.25);max-width:90vw;text-align:center";
       document.body.appendChild(el); setTimeout(() => el.remove(), 2400);
@@ -1246,8 +1247,11 @@
       paper.style.width = "210mm";
       paper.style.maxWidth = "none";
 
+      unpaginatePreview();
+      const baseHtml = paper.innerHTML;
+
       function runPaginationFor(cls, customVars = null, paginateOpts = {}) {
-        unpaginatePreview();
+        paper.innerHTML = baseHtml;
         clearCustomFitVars(paper);
         paper.className = "paper" + (cls ? " " + cls : "");
         if (customVars) applyCustomFitVars(paper, customVars);
@@ -1297,12 +1301,35 @@
       if (!paper) return;
       const pages = Array.from(paper.querySelectorAll(".paper-page"));
       if (!pages.length) return;
-      const content = pages.flatMap(page => Array.from(page.children));
-      content.forEach(block => {
+      const rawBlocks = pages.flatMap(page => Array.from(page.children));
+      const merged = [];
+      rawBlocks.forEach(block => {
         block.classList.remove("signature-footer");
         if (block.parentElement) block.parentElement.classList.remove("signature-footer-page");
+        if (block.matches && block.matches('.sec[data-sec-continued="1"]')) {
+          const prev = merged[merged.length - 1];
+          if (prev && prev.matches && prev.matches(".sec") && (prev.dataset.secKey || "") === (block.dataset.secKey || "")) {
+            const contHeading = block.querySelector(":scope > h3");
+            if (contHeading) contHeading.remove();
+            Array.from(block.children).forEach(child => {
+              if (child.matches && child.matches('.inv-table-wrap[data-table-continued="1"]')) {
+                const prevTbody = prev.querySelector(".inv-table-wrap table tbody");
+                const contRows = Array.from(child.querySelectorAll("tbody tr"));
+                if (prevTbody) {
+                  contRows.forEach(row => prevTbody.appendChild(row));
+                  return;
+                }
+                delete child.dataset.tableContinued;
+              }
+              prev.appendChild(child);
+            });
+            return;
+          }
+          delete block.dataset.secContinued;
+        }
+        merged.push(block);
       });
-      paper.replaceChildren(...content);
+      paper.replaceChildren(...merged);
     }
 
     function paginatePreview(options = {}) {
@@ -1341,12 +1368,13 @@
 
       const addSection = sectionBlock => {
         paper.removeChild(sectionBlock);
-        const makeSecFragment = headingEl => {
+        const makeSecFragment = (headingEl, isContinued = false) => {
           const frag = document.createElement("div");
           frag.className = "sec";
           if (sectionBlock.dataset && sectionBlock.dataset.secKey) {
             frag.dataset.secKey = sectionBlock.dataset.secKey;
           }
+          if (isContinued) frag.dataset.secContinued = "1";
           if (headingEl) frag.appendChild(headingEl);
           return frag;
         };
@@ -1367,9 +1395,10 @@
             const table = child.querySelector("table");
             const rows = table ? Array.from(table.querySelectorAll("tbody tr")) : [];
             if (table && rows.length) {
-              const addTablePage = () => {
+              const addTablePage = (isContinuedTable = false) => {
                 const wrapper = document.createElement("div");
                 wrapper.className = "inv-table-wrap";
+                if (isContinuedTable) wrapper.dataset.tableContinued = "1";
                 const tablePart = table.cloneNode(false);
                 const head = table.querySelector("thead");
                 if (head) tablePart.appendChild(head.cloneNode(true));
@@ -1378,7 +1407,7 @@
                 fragment.appendChild(wrapper);
                 return tablePart.querySelector("tbody");
               };
-              let tableBody = addTablePage();
+              let tableBody = addTablePage(false);
               rows.forEach(row => {
                 tableBody.appendChild(row);
                 if (!fits() && tableBody.children.length > 1) {
@@ -1386,9 +1415,9 @@
                   newPage();
                   const continuedHeading = document.createElement("h3");
                   continuedHeading.textContent = continuationTitle(heading && heading.textContent);
-                  fragment = makeSecFragment(continuedHeading);
+                  fragment = makeSecFragment(continuedHeading, true);
                   page.appendChild(fragment);
-                  tableBody = addTablePage();
+                  tableBody = addTablePage(true);
                   tableBody.appendChild(row);
                 }
               });
@@ -1407,7 +1436,7 @@
               newPage();
               const continuedHeading = document.createElement("h3");
               continuedHeading.textContent = continuationTitle(heading && heading.textContent);
-              fragment = makeSecFragment(continuedHeading);
+              fragment = makeSecFragment(continuedHeading, true);
               page.appendChild(fragment);
               fragment.appendChild(child);
             }
@@ -1549,24 +1578,41 @@
       }
     }
 
-    function checkAndPrint() {
+    function resolvePdfMetadata(requestedName = "") {
+      const enteredName = val("name") || requestedName || prompt("Enter a name for the PDF filename (this will not be added to the summary):");
+      if (!enteredName || !enteredName.trim()) return null;
+      const displayName = enteredName.trim();
+      const cleanName = displayName.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+      return cleanName ? { displayName, fileName: `DS_${cleanName}.pdf` } : null;
+    }
+
+    function getPdfName(requestedName = "") {
+      const meta = resolvePdfMetadata(requestedName);
+      return meta ? meta.fileName : null;
+    }
+
+    function prepareSummaryForA4Output(actionVerb = "print", requestedName = "") {
+      if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#paper")) {
+        document.activeElement.blur();
+      }
       render(false);
       clearTimeout(pageCheckTimer);
       autoOptimizeSpacing();
-      const pdfName = getPdfName();
-      if (!pdfName) return;
+      const meta = resolvePdfMetadata(requestedName);
+      if (!meta) return null;
       const paper = document.getElementById("paper");
-      const pages = Math.max(1, Number(paper.dataset.pageCount) || paper.querySelectorAll(".paper-page").length);
-      if (pages <= 2) { printWithFileName(pdfName); return; }
-      const proceed = confirm(`⚠ Content spans ${pages} A4 pages.\n\nThe recommended maximum is 2 pages. Tap OK to print anyway, or Cancel to return and shorten the summary.`);
-      if (proceed) printWithFileName(pdfName);
+      const pageCount = Math.max(1, Number(paper.dataset.pageCount) || paper.querySelectorAll(".paper-page").length);
+      if (pageCount > 2) {
+        const proceed = confirm(`⚠ Content spans ${pageCount} A4 pages.\n\nThe recommended maximum is 2 pages. Tap OK to ${actionVerb} anyway, or Cancel to return and shorten the summary.`);
+        if (!proceed) return null;
+      }
+      return { paper, fileName: meta.fileName, displayName: meta.displayName, pageCount };
     }
 
-    function getPdfName() {
-      const enteredName = val("name") || prompt("Enter a name for the PDF filename (this will not be added to the summary):");
-      if (!enteredName || !enteredName.trim()) return null;
-      const cleanName = enteredName.trim().replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-      return cleanName ? `DS_${cleanName}.pdf` : null;
+    function checkAndPrint() {
+      const prepared = prepareSummaryForA4Output("print");
+      if (!prepared) return;
+      printWithFileName(prepared.fileName);
     }
 
     function printWithFileName(fileName) {
@@ -1587,16 +1633,204 @@
       }, printDelay);
     }
 
+    async function waitForExportMedia(rootEl) {
+      const tasks = [];
+      if (document.fonts && document.fonts.ready) {
+        tasks.push(document.fonts.ready.catch(() => {}));
+      }
+      if (rootEl) {
+        Array.from(rootEl.querySelectorAll("img")).forEach(img => {
+          if (img.complete && img.naturalWidth > 0) {
+            if (typeof img.decode === "function") tasks.push(img.decode().catch(() => {}));
+          } else {
+            tasks.push(new Promise(resolve => {
+              const done = () => {
+                img.removeEventListener("load", done);
+                img.removeEventListener("error", done);
+                resolve();
+              };
+              img.addEventListener("load", done, { once: true });
+              img.addEventListener("error", done, { once: true });
+            }));
+          }
+        });
+      }
+      if (!tasks.length) return;
+      await Promise.race([
+        Promise.all(tasks),
+        new Promise(resolve => setTimeout(resolve, 1500))
+      ]);
+    }
+
+    function buildA4ExportPageHost(paper, srcPage, a4WidthPx, a4HeightPx) {
+      const host = document.createElement("div");
+      host.className = `${paper.className} pdf-export-paper`;
+      host.style.cssText = `box-sizing:border-box !important; width:${a4WidthPx}px !important; height:${a4HeightPx}px !important; margin:0 !important; padding:0 !important; zoom:1 !important; transform:none !important; background:#ffffff !important; overflow:hidden !important; position:relative !important;`;
+      CUSTOM_FIT_VAR_NAMES.forEach(varName => {
+        const v = paper.style.getPropertyValue(varName);
+        if (v) host.style.setProperty(varName, v);
+      });
+      host.style.setProperty("--paper-scale", "1");
+
+      const pageClone = srcPage.cloneNode(true);
+      pageClone.querySelectorAll(".a4-page-guide").forEach(el => el.remove());
+      pageClone.querySelectorAll("[contenteditable]").forEach(el => el.removeAttribute("contenteditable"));
+      pageClone.style.cssText = `box-sizing:border-box !important; width:${a4WidthPx}px !important; height:${a4HeightPx}px !important; min-height:${a4HeightPx}px !important; max-height:${a4HeightPx}px !important; margin:0 !important; padding:7mm 7mm 8mm !important; overflow:hidden !important; position:relative !important; box-shadow:none !important; border:0 !important; border-radius:0 !important; background:#ffffff !important;`;
+      host.appendChild(pageClone);
+      return host;
+    }
+
+    function getSupportedSharePayload(pdfFile, displayName) {
+      if (typeof navigator.share !== "function") return null;
+      const candidates = [
+        {
+          title: `Discharge Summary — ${displayName}`,
+          text: `Discharge Summary for ${displayName}`,
+          files: [pdfFile]
+        },
+        {
+          title: `Discharge Summary — ${displayName}`,
+          files: [pdfFile]
+        },
+        {
+          files: [pdfFile]
+        }
+      ];
+      if (typeof navigator.canShare === "function") {
+        for (const payload of candidates) {
+          try {
+            if (navigator.canShare(payload)) return payload;
+          } catch (e) { }
+        }
+        return null;
+      }
+      return candidates[1];
+    }
+
+    function deliverPdfBlob(pdfBlob, fileName, openInViewer = false) {
+      const blobUrl = URL.createObjectURL(pdfBlob);
+      if (openInViewer || isIOSDevice()) {
+        const win = window.open(blobUrl, "_blank");
+        if (!win) window.location.href = blobUrl;
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        toast(openInViewer ? "A4 PDF opened in viewer ✓" : "PDF opened in Safari viewer — tap Share to save or send ✓");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = fileName;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        link.remove();
+        URL.revokeObjectURL(blobUrl);
+      }, 60000);
+      toast("PDF downloaded ✓");
+    }
+
+    function formatPdfByteSize(bytes) {
+      if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+      const kb = bytes / 1024;
+      if (kb < 1024) return `${Math.round(kb)} KB`;
+      return `${(kb / 1024).toFixed(2)} MB`;
+    }
+
+    function openPdfReadyShareDialog(pdfBlob, pdfFile, fileName, displayName, pageCount, sharePayload) {
+      const existing = document.getElementById("pdfReadyShareModal");
+      if (existing) existing.remove();
+
+      const canShowNativeShare = Boolean(sharePayload || typeof navigator.share === "function");
+      const sizeLabel = formatPdfByteSize(pdfBlob.size);
+      const insecureHint = !sharePayload && !window.isSecureContext
+        ? `<p class="hint" style="margin:6px 0 0;font-size:12px">Native system share requires HTTPS or localhost — use Preview, Download, or Print below.</p>`
+        : "";
+
+      const backdrop = document.createElement("div");
+      backdrop.id = "pdfReadyShareModal";
+      backdrop.className = "modal-backdrop no-print";
+      backdrop.innerHTML = `
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pdfReadyShareTitle">
+          <div class="modal-head">
+            <h2 id="pdfReadyShareTitle">📤 Share A4 PDF</h2>
+            <button type="button" class="modal-close" data-pdf-close aria-label="Close">×</button>
+          </div>
+          <div class="modal-body">
+            <p class="hint" style="margin-top:0;font-size:13px">
+              <b>${esc(fileName)}</b> · ${pageCount} A4 page${pageCount === 1 ? "" : "s"} · ${esc(sizeLabel)}
+            </p>
+            ${insecureHint}
+            <div class="modal-actions">
+              ${canShowNativeShare ? `<button type="button" class="btn" data-pdf-share>📤 Share PDF</button>` : ""}
+              <button type="button" class="btn out" data-pdf-preview>👁 Preview PDF</button>
+              <button type="button" class="btn out" data-pdf-download>⬇ Download PDF</button>
+              <button type="button" class="btn out" data-pdf-print>🖨 Print / Save PDF</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const closeModal = () => {
+        backdrop.remove();
+      };
+
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop || e.target.closest("[data-pdf-close]")) {
+          closeModal();
+        }
+      });
+
+      const shareBtn = backdrop.querySelector("[data-pdf-share]");
+      if (shareBtn) {
+        shareBtn.addEventListener("click", async () => {
+          shareBtn.disabled = true;
+          try {
+            const payload = sharePayload || {
+              title: `Discharge Summary — ${displayName}`,
+              files: [pdfFile]
+            };
+            await navigator.share(payload);
+            toast("PDF shared successfully ✓");
+            closeModal();
+          } catch (err) {
+            if (err && err.name === "AbortError") return;
+            toast("System share unavailable in this browser — use Download, Preview, or Print");
+          } finally {
+            if (backdrop.isConnected) shareBtn.disabled = false;
+          }
+        });
+      }
+
+      const previewBtn = backdrop.querySelector("[data-pdf-preview]");
+      if (previewBtn) {
+        previewBtn.addEventListener("click", () => {
+          deliverPdfBlob(pdfBlob, fileName, true);
+        });
+      }
+
+      const dlBtn = backdrop.querySelector("[data-pdf-download]");
+      if (dlBtn) {
+        dlBtn.addEventListener("click", () => {
+          deliverPdfBlob(pdfBlob, fileName, false);
+          closeModal();
+        });
+      }
+
+      const printBtn = backdrop.querySelector("[data-pdf-print]");
+      if (printBtn) {
+        printBtn.addEventListener("click", () => {
+          closeModal();
+          printWithFileName(fileName);
+        });
+      }
+
+      document.body.appendChild(backdrop);
+    }
+
     async function generatePdf(share, requestedName = "") {
-      render(false);
-      clearTimeout(pageCheckTimer);
-      autoOptimizeSpacing();
-      const paper = document.getElementById("paper");
-      const name = val("name") || requestedName || prompt("Enter a name for the PDF filename (this will not be added to the summary):");
-      if (!name || !name.trim()) return;
-      const cleanName = name.trim().replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-      if (!cleanName) return;
-      const fileName = `DS_${cleanName}.pdf`;
+      const prepared = prepareSummaryForA4Output(share ? "share" : "export", requestedName);
+      if (!prepared) return;
+      const { paper, fileName, displayName, pageCount } = prepared;
 
       if (typeof html2pdf !== "function") {
         toast("PDF generator is unavailable — using browser print.");
@@ -1604,71 +1838,78 @@
         return;
       }
 
-      const exportPaper = paper.cloneNode(true);
-      exportPaper.querySelectorAll(".a4-page-guide").forEach(el => el.remove());
-      exportPaper.querySelectorAll("[contenteditable]").forEach(el => el.removeAttribute("contenteditable"));
-      exportPaper.classList.add("pdf-export-paper");
-
-      CUSTOM_FIT_VAR_NAMES.forEach(name => {
-        const v = paper.style.getPropertyValue(name);
-        if (v) exportPaper.style.setProperty(name, v);
-      });
-
-      let exportPages = Array.from(exportPaper.querySelectorAll(".paper-page"));
-      if (exportPages.length === 0) {
-        const page = document.createElement("div");
-        page.className = "paper-page";
-        while (exportPaper.firstChild) page.appendChild(exportPaper.firstChild);
-        exportPaper.appendChild(page);
-        exportPages = [page];
+      let rawPages = Array.from(paper.querySelectorAll(".paper-page"));
+      let fallbackPage = null;
+      if (rawPages.length === 0) {
+        fallbackPage = document.createElement("div");
+        fallbackPage.className = "paper-page";
+        Array.from(paper.children).forEach(child => {
+          fallbackPage.appendChild(child.cloneNode(true));
+        });
+        rawPages = [fallbackPage];
       }
 
-      exportPages.forEach(p => {
-        p.className = `paper-page ${paper.className}`;
-        p.style.cssText = "box-sizing:border-box !important; width:210mm !important; height:1120px !important; min-height:0 !important; max-height:1120px !important; padding:7mm 7mm 8mm !important; margin:0 !important; overflow:hidden !important; position:relative !important; box-shadow:none !important; border:0 !important; border-radius:0 !important; background:#ffffff !important; page-break-after:auto !important; break-after:auto !important;";
-        CUSTOM_FIT_VAR_NAMES.forEach(name => {
-          const v = paper.style.getPropertyValue(name);
-          if (v) p.style.setProperty(name, v);
-        });
-      });
-
-      const isIOS = isIOSDevice();
-      const isSafari = isSafariBrowser();
-      const canvasScale = (isIOS || isSafari) ? 1.5 : 2;
+      const A4_W_MM = 210;
+      const A4_H_MM = 297;
+      const A4_W_PX = 794;
+      const A4_H_PX = 1122;
+      const canvasScale = 2;
 
       try {
-        toast(share ? "Generating PDF to share..." : "Generating PDF...");
+        toast(share ? "Generating A4 PDF to share..." : "Generating A4 PDF...");
+        await waitForExportMedia(paper);
+
         const opt = {
           margin: 0,
           filename: fileName,
-          image: { type: "jpeg", quality: 0.98 },
+          image: { type: "jpeg", quality: 0.96 },
+          pagebreak: { mode: [] },
           html2canvas: {
             scale: canvasScale,
             useCORS: true,
-            allowTaint: true,
+            allowTaint: false,
             logging: false,
+            x: 0,
+            y: 0,
             scrollX: 0,
             scrollY: 0,
-            windowWidth: 1200,
-            backgroundColor: "#ffffff"
+            width: A4_W_PX,
+            height: A4_H_PX,
+            windowWidth: A4_W_PX,
+            windowHeight: A4_H_PX,
+            backgroundColor: "#ffffff",
+            onclone: (clonedDoc) => {
+              clonedDoc.documentElement.style.cssText += ";margin:0 !important;padding:0 !important;top:0 !important;left:0 !important;overflow:hidden !important;";
+              clonedDoc.body.style.cssText += ";margin:0 !important;padding:0 !important;overflow:hidden !important;background:#ffffff !important;";
+              const ov = clonedDoc.querySelector(".html2pdf__overlay");
+              const ct = clonedDoc.querySelector(".html2pdf__container");
+              if (ov) {
+                ov.style.cssText = `position:fixed !important;left:0 !important;top:0 !important;right:auto !important;bottom:auto !important;width:${A4_W_PX}px !important;height:${A4_H_PX}px !important;margin:0 !important;padding:0 !important;overflow:hidden !important;opacity:1 !important;background:#ffffff !important;z-index:2147483647 !important;`;
+              }
+              if (ct) {
+                ct.style.cssText = `position:absolute !important;left:0 !important;top:0 !important;right:auto !important;bottom:auto !important;width:${A4_W_PX}px !important;height:${A4_H_PX}px !important;margin:0 !important;padding:0 !important;background:#ffffff !important;`;
+              }
+            }
           },
-          jsPDF: { unit: "mm", format: "a4", orientation: "portrait" }
+          jsPDF: { unit: "mm", format: "a4", orientation: "portrait", compress: true }
         };
 
-        const worker1 = html2pdf().set(opt).from(exportPages[0]);
-        await worker1.toCanvas();
-        const pdf = await worker1.toPdf().get("pdf");
-
-        while (pdf.internal.getNumberOfPages() > 1) {
-          pdf.deletePage(pdf.internal.getNumberOfPages());
-        }
-
-        for (let i = 1; i < exportPages.length; i++) {
-          const workerNext = html2pdf().set(opt).from(exportPages[i]);
-          const canvasNext = await workerNext.toCanvas().get("canvas");
-          pdf.addPage();
-          const imgData = canvasNext.toDataURL("image/jpeg", 0.98);
-          pdf.addImage(imgData, "JPEG", 0, 0, 210, 297);
+        let pdf = null;
+        for (let i = 0; i < rawPages.length; i++) {
+          const host = buildA4ExportPageHost(paper, rawPages[i], A4_W_PX, A4_H_PX);
+          const worker = html2pdf().set(opt).from(host);
+          if (i === 0) {
+            pdf = await worker.toPdf().get("pdf");
+            while (pdf.internal.getNumberOfPages() > 1) {
+              pdf.deletePage(pdf.internal.getNumberOfPages());
+            }
+          } else {
+            const canvasNext = await worker.toCanvas().get("canvas");
+            pdf.addPage("a4", "portrait");
+            const imgData = canvasNext.toDataURL("image/jpeg", 0.96);
+            const imgH = Math.min(A4_H_MM, (A4_W_MM * canvasNext.height) / canvasNext.width);
+            pdf.addImage(imgData, "JPEG", 0, 0, A4_W_MM, imgH);
+          }
         }
 
         const pdfBlob = pdf.output("blob");
@@ -1680,48 +1921,31 @@
           pdfFile.name = fileName;
         }
 
-        if (share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-          try {
-            await navigator.share({
-              title: `Discharge Summary — ${name}`,
-              text: `Discharge Summary for ${name}`,
-              files: [pdfFile]
-            });
-            toast("PDF shared successfully ✓");
-            return;
-          } catch (shareErr) {
-            if (shareErr.name === "AbortError") return;
-            console.warn("navigator.share failed, falling back to download:", shareErr);
+        if (share) {
+          const sharePayload = getSupportedSharePayload(pdfFile, displayName);
+          if (sharePayload) {
+            try {
+              await navigator.share(sharePayload);
+              toast("PDF shared successfully ✓");
+              return;
+            } catch (shareErr) {
+              if (shareErr && shareErr.name === "AbortError") return;
+              console.warn("navigator.share failed, opening share modal:", shareErr);
+            }
           }
+          openPdfReadyShareDialog(pdfBlob, pdfFile, fileName, displayName, pageCount, sharePayload);
+          return;
         }
 
-        const blobUrl = URL.createObjectURL(pdfBlob);
-
-        if (isIOS) {
-          const win = window.open(blobUrl, "_blank");
-          if (!win) window.location.href = blobUrl;
-          toast("PDF opened in Safari viewer — tap Share to save or send ✓");
-        } else {
-          const link = document.createElement("a");
-          link.href = blobUrl;
-          link.download = fileName;
-          link.style.display = "none";
-          document.body.appendChild(link);
-          link.click();
-          setTimeout(() => {
-            link.remove();
-            URL.revokeObjectURL(blobUrl);
-          }, 60000);
-          toast("PDF downloaded ✓");
-        }
+        deliverPdfBlob(pdfBlob, fileName, false);
       } catch (e) {
         console.error("PDF generation error:", e);
-        if (e.name !== "AbortError") {
+        if (!e || e.name !== "AbortError") {
           toast("Direct PDF failed — opening Print");
           printWithFileName(fileName);
         }
       } finally {
-        exportPaper.remove();
+        fallbackPage = null;
       }
     }
 
@@ -1776,14 +2000,81 @@
     }
 
     /* ---------- Menu ---------- */
+    function ensureMenuBackdrop() {
+      let backdrop = document.getElementById("menuBackdrop");
+      if (!backdrop) {
+        backdrop = document.createElement("div");
+        backdrop.id = "menuBackdrop";
+        backdrop.className = "menu-backdrop no-print";
+        backdrop.setAttribute("aria-hidden", "true");
+        backdrop.addEventListener("click", () => closeMenu());
+        document.body.appendChild(backdrop);
+      }
+      return backdrop;
+    }
+
+    function positionMenuDropdown() {
+      const menu = document.getElementById("menuDropdown");
+      if (!menu || !menu.classList.contains("open")) return;
+      const btn = document.getElementById("menuBtn");
+      const topbar = document.querySelector(".topbar");
+      const vv = window.visualViewport;
+      const vpW = vv ? vv.width : window.innerWidth;
+      const vpH = vv ? vv.height : window.innerHeight;
+      const vpTop = vv ? vv.offsetTop : 0;
+      const topbarRect = topbar ? topbar.getBoundingClientRect() : null;
+      const btnRect = btn ? btn.getBoundingClientRect() : null;
+      const anchorBottom = Math.max(topbarRect ? topbarRect.bottom : 0, btnRect ? btnRect.bottom : 0, vpTop + 48);
+      const menuTop = Math.max(Math.round(vpTop + 8), Math.round(anchorBottom + 6));
+      const menuWidth = Math.min(316, Math.max(220, Math.floor(vpW - 20)));
+      const desiredRight = btnRect ? Math.round(vpW - btnRect.right) : 10;
+      const rightGap = Math.max(10, Math.min(desiredRight, Math.max(10, Math.floor(vpW - menuWidth - 10))));
+      const availHeight = Math.max(160, Math.floor((vpTop + vpH) - menuTop - 12));
+
+      menu.style.position = "fixed";
+      menu.style.top = `${menuTop}px`;
+      menu.style.right = `${rightGap}px`;
+      menu.style.left = "auto";
+      menu.style.width = `${menuWidth}px`;
+      menu.style.maxHeight = `${availHeight}px`;
+    }
+
     function toggleMenu() {
-      document.getElementById("menuDropdown").classList.toggle("open");
+      const menu = document.getElementById("menuDropdown");
+      if (!menu) return;
+      const willOpen = !menu.classList.contains("open");
+      if (!willOpen) {
+        closeMenu();
+        return;
+      }
+      const backdrop = ensureMenuBackdrop();
+      const btn = document.getElementById("menuBtn");
+      backdrop.classList.add("open");
+      menu.classList.add("open");
+      if (btn) btn.setAttribute("aria-expanded", "true");
+      positionMenuDropdown();
+      menu.scrollTop = 0;
     }
+
     function closeMenu() {
-      document.getElementById("menuDropdown").classList.remove("open");
+      const menu = document.getElementById("menuDropdown");
+      const backdrop = document.getElementById("menuBackdrop");
+      const btn = document.getElementById("menuBtn");
+      if (menu) menu.classList.remove("open");
+      if (backdrop) backdrop.classList.remove("open");
+      if (btn) btn.setAttribute("aria-expanded", "false");
     }
+
+    window.addEventListener("resize", positionMenuDropdown);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", positionMenuDropdown);
+      window.visualViewport.addEventListener("scroll", positionMenuDropdown);
+    }
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") closeMenu();
+    });
     document.addEventListener("click", e => {
-      if (!e.target.closest(".menu-wrap")) closeMenu();
+      if (!e.target.closest(".menu-wrap") && !e.target.closest("#menuDropdown")) closeMenu();
       if (!e.target.closest(".summary-add-sec-wrap")) closeAddSectionMenu();
     });
 

@@ -1,11 +1,11 @@
-const CACHE = "ds-v2-cache-v21";
+const CACHE = "ds-v2-cache-v22";
 const ASSETS = [
   "./",
   "./index.html",
-  "./css/styles.css?v=21",
-  "./js/app.js?v=21",
-  "./js/supabase.min.js?v=21",
-  "./js/supabase-config.js?v=21",
+  "./css/styles.css?v=22",
+  "./js/app.js?v=22",
+  "./js/supabase.min.js?v=22",
+  "./js/supabase-config.js?v=22",
   "./js/html2pdf.bundle.min.js",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
