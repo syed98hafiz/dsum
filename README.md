@@ -64,7 +64,7 @@ Offline-first Clinical Workspace Dashboard, structured Discharge Summary editor,
 ## Supabase & Google Cloud OAuth Setup
 
 ### Supabase Setup
-1. Open **SQL Editor → New query** in your Supabase project (`voczhrkycygwquxqswxx`), paste [`supabase/supabase-schema.sql`](./supabase/supabase-schema.sql), and click **Run** (or apply migrations inside [`supabase/migrations/`](./supabase/migrations/)).
+1. Open **SQL Editor → New query** in your Supabase project (`phbstantbqjflohakgsx`), paste [`supabase/supabase-schema.sql`](./supabase/supabase-schema.sql), and click **Run** (or apply migrations inside [`supabase/migrations/`](./supabase/migrations/)).
 2. In **Authentication → Providers**, enable **Google** and disable **Email** sign-in.
 3. In **Authentication → URL Configuration**:
    - **Site URL:** `https://dsum.shop/`
@@ -75,8 +75,8 @@ Use these exact URLs when configuring **Google Auth Platform → Branding** and 
 - **Application home page:** `https://dsum.shop/`
 - **Application privacy policy link:** `https://dsum.shop/privacy.html`
 - **Application terms of service link:** `https://dsum.shop/terms.html`
-- **Authorized JavaScript origins:** `https://dsum.shop`, `https://syed98hafiz.github.io`, `https://voczhrkycygwquxqswxx.supabase.co`
-- **Authorized redirect URI:** `https://voczhrkycygwquxqswxx.supabase.co/auth/v1/callback`
+- **Authorized JavaScript origins:** `https://dsum.shop`, `https://syed98hafiz.github.io`, `https://phbstantbqjflohakgsx.supabase.co`
+- **Authorized redirect URI:** `https://phbstantbqjflohakgsx.supabase.co/auth/v1/callback`
 
 ---
 

@@ -7,7 +7,7 @@
  * Never put a service_role / secret key in this file.
  */
 window.DS_SUPABASE_CONFIG = {
-  url: "https://voczhrkycygwquxqswxx.supabase.co",
-  anonKey: "sb_publishable_6zeQfj-22YzFdjuSHpvQGg_ZbBiTxaC"
+  url: "https://phbstantbqjflohakgsx.supabase.co",
+  anonKey: "sb_publishable_yNqvpvD1LApyF7y3gIDrWA_PBQ5-8zF"
 };
 

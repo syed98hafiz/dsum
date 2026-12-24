@@ -4036,8 +4036,8 @@
 
     function resolveSupabaseConfig() {
       const cfg = window.DS_SUPABASE_CONFIG || {};
-      const fileUrl = normalizeSupabaseUrl(cfg.url || "https://voczhrkycygwquxqswxx.supabase.co");
-      const fileKey = String(cfg.anonKey || "sb_publishable_6zeQfj-22YzFdjuSHpvQGg_ZbBiTxaC").trim();
+      const fileUrl = normalizeSupabaseUrl(cfg.url || "https://phbstantbqjflohakgsx.supabase.co");
+      const fileKey = String(cfg.anonKey || "sb_publishable_yNqvpvD1LApyF7y3gIDrWA_PBQ5-8zF").trim();
       return { url: fileUrl, anonKey: fileKey, source: "config-file" };
     }
 
