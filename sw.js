@@ -1,11 +1,12 @@
-const CACHE = "ds-v2-cache-v23";
+const CACHE = "ds-v2-cache-v24";
 const ASSETS = [
   "./",
   "./index.html",
-  "./css/styles.css?v=23",
-  "./js/app.js?v=23",
-  "./js/supabase.min.js?v=23",
-  "./js/supabase-config.js?v=23",
+  "./css/styles.css?v=24",
+  "./js/app.js?v=24",
+  "./js/announcements.js?v=24",
+  "./js/supabase.min.js?v=24",
+  "./js/supabase-config.js?v=24",
   "./js/html2pdf.bundle.min.js",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
@@ -43,5 +44,15 @@ self.addEventListener("fetch", (e) => {
       }
       return res;
     }).catch(() => caches.match(e.request))
+  );
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      const open = list.find((c) => "focus" in c);
+      return open ? open.focus() : self.clients.openWindow("./");
+    })
   );
 });
